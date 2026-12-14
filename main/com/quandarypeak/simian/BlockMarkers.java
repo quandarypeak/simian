@@ -55,7 +55,7 @@ public final class BlockMarkers {
      */
     public boolean isStart(final CharSequence text) {
         Objects.requireNonNull(text, "text");
-        return startsWithIgnoreCase(text, _start);
+        return matches(text, _start);
     }
 
     /**
@@ -66,7 +66,7 @@ public final class BlockMarkers {
      */
     public boolean isEnd(final CharSequence text) {
         Objects.requireNonNull(text, "text");
-        return startsWithIgnoreCase(text, _end);
+        return matches(text, _end);
     }
 
     public String toString() {
@@ -92,6 +92,33 @@ public final class BlockMarkers {
         }
 
         return new BlockMarkers(start, end);
+    }
+
+    /**
+     * Matches {@code text} against {@code marker}: leading whitespace in {@code text} (e.g.
+     * after a comment delimiter such as {@code "// "}) is skipped before comparing, and a match
+     * only counts if {@code marker} is followed by a word boundary - so a marker like
+     * {@code "simian-off"} matches {@code "simian-off: ..."} but not {@code "simian-offline"} or
+     * {@code "simian-off-by-design"}.
+     */
+    private static boolean matches(final CharSequence text, final String marker) {
+        final CharSequence trimmed = stripLeadingWhitespace(text);
+        if (!startsWithIgnoreCase(trimmed, marker)) {
+            return false;
+        }
+        return trimmed.length() == marker.length() || !isWordContinuation(trimmed.charAt(marker.length()));
+    }
+
+    private static boolean isWordContinuation(final char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '-';
+    }
+
+    private static CharSequence stripLeadingWhitespace(final CharSequence text) {
+        int i = 0;
+        while (i < text.length() && Character.isWhitespace(text.charAt(i))) {
+            i++;
+        }
+        return text.subSequence(i, text.length());
     }
 
     private static boolean startsWithIgnoreCase(final CharSequence text, final String s) {
