@@ -87,6 +87,26 @@ public class BlockMarkersTest {
         assertFalse(MARKERS.isStart("simian-off-by-design"));
     }
 
+    @Test
+    public void emptyAndWhitespaceOnlyTextDoesNotMatchAndDoesNotCrash() {
+        assertFalse(MARKERS.isStart(""));
+        assertFalse(MARKERS.isStart("   "));
+        assertFalse(MARKERS.isStart("\t\t"));
+    }
+
+    @Test
+    public void explanatoryCommentMidSentenceDoesNotFalseTrigger() {
+        // Mentions the marker mid-sentence - documented as safe in README.md.
+        assertFalse(MARKERS.isStart("Note: this file uses simian-off / simian-on markers"));
+    }
+
+    @Test
+    public void explanatoryCommentStartingWithMarkerTextDoesFalseTrigger() {
+        // Documented limitation in README.md: indistinguishable from a real directive, since
+        // matching is prefix-based rather than semantic.
+        assertTrue(MARKERS.isStart("simian-off: see docs for why this exists"));
+    }
+
     // -------------------------------------------------------------------------
     // End-to-end: Checker/StreamLoader, mirroring the issue's exact Java repro shape
     // -------------------------------------------------------------------------
@@ -152,5 +172,154 @@ public class BlockMarkersTest {
     @Test
     public void blockCommentNoSpacingIsIgnored() throws IOException {
         assertEquals(0, duplicateBlockCount("    /*simian-off*/", "    /*simian-on*/"));
+    }
+
+    // -------------------------------------------------------------------------
+    // Placement and robustness corner cases
+    // -------------------------------------------------------------------------
+
+    @Test
+    public void midLineBlockCommentMarkerIsRecognized() throws IOException {
+        // The marker doesn't have to be alone on its own line.
+        final String fileA = "class A {\n" +
+                "    int before = 1; /* simian-off */ int alpha = compute(1) + offset(1);\n" +
+                "    int beta = compute(2) + offset(2);\n" +
+                "    int gamma = compute(3) + offset(3);\n" +
+                "    int delta = compute(4) + offset(4);\n" +
+                "    int epsilon = compute(5) + offset(5); /* simian-on */ int after = 2;\n" +
+                "}\n";
+        final String fileB = fileA.replace("class A", "class B");
+
+        final Options options = new Options();
+        options.clear();
+        options.setThreshold(5);
+        options.setOption(Option.LANGUAGE, Language.JAVA);
+        options.setOption(Option.IGNORE_BLOCKS, new BlockMarkers("simian-off", "simian-on"));
+        final CapturingAuditListener listener = new CapturingAuditListener();
+        final Checker checker = new Checker(listener, options);
+        final StreamLoader streamLoader = new StreamLoader(checker);
+        streamLoader.load("A.java", new StringReader(fileA));
+        streamLoader.load("B.java", new StringReader(fileB));
+        checker.check();
+
+        assertEquals(0, listener.blocks.size());
+    }
+
+    @Test
+    public void unterminatedBlockCommentDoesNotHangOrCrash() throws IOException {
+        // No closing */ anywhere in the file - readBlockComment must hit EOF cleanly rather
+        // than hanging or throwing.
+        final Options options = new Options();
+        options.clear();
+        options.setOption(Option.LANGUAGE, Language.JAVA);
+        final CapturingAuditListener listener = new CapturingAuditListener();
+        final Checker checker = new Checker(listener, options);
+        final StreamLoader streamLoader = new StreamLoader(checker);
+        streamLoader.load("A.java", new StringReader("class A {\n/* simian-off\n int a = 1;\n"));
+        checker.check(); // must return, not hang or throw
+    }
+
+    @Test
+    public void nestedStartMarkersKeepBlockSuppressedUntilMatchingEndCount() throws IOException {
+        // Two "start" markers before only one "end" - pre-existing count-based nesting in
+        // BlockMarkerState (unaffected by this fix's text-matching change) means the block
+        // stays suppressed past the single "end", through the lines that follow it too.
+        final String fileA = "class A {\n" +
+                "    // simian-off\n" +
+                "    // simian-off\n" +
+                "    int alpha = compute(1) + offset(1);\n" +
+                "    int beta = compute(2) + offset(2);\n" +
+                "    int gamma = compute(3) + offset(3);\n" +
+                "    int delta = compute(4) + offset(4);\n" +
+                "    int epsilon = compute(5) + offset(5);\n" +
+                "    // simian-on\n" +
+                "    int after1 = compute(6) + offset(6);\n" +
+                "    int after2 = compute(7) + offset(7);\n" +
+                "    int after3 = compute(8) + offset(8);\n" +
+                "    int after4 = compute(9) + offset(9);\n" +
+                "    int after5 = compute(10) + offset(10);\n" +
+                "}\n";
+        final String fileB = fileA.replace("class A", "class B");
+
+        final Options options = new Options();
+        options.clear();
+        options.setThreshold(5);
+        options.setOption(Option.LANGUAGE, Language.JAVA);
+        options.setOption(Option.IGNORE_BLOCKS, new BlockMarkers("simian-off", "simian-on"));
+        final CapturingAuditListener listener = new CapturingAuditListener();
+        final Checker checker = new Checker(listener, options);
+        final StreamLoader streamLoader = new StreamLoader(checker);
+        streamLoader.load("A.java", new StringReader(fileA));
+        streamLoader.load("B.java", new StringReader(fileB));
+        checker.check();
+
+        // Both the original body and the "after" lines remain suppressed (count=2 after two
+        // starts, count=1 - still "in block" - after only one end), so no duplicates surface.
+        assertEquals(0, listener.blocks.size());
+    }
+
+    // -------------------------------------------------------------------------
+    // Markers shared with the built-in #region support (C#) and #Region support (VB) -
+    // real, pre-existing features with no prior test coverage that route through the exact
+    // same BlockMarkers/BlockMarkerState matching this fix changed.
+    // -------------------------------------------------------------------------
+
+    @Test
+    public void csharpRegionMarkerStillWorksAfterWordBoundaryFix() throws IOException {
+        final String body =
+                "class X {\n" +
+                "#region Stuff\n" +
+                "    int a = compute(1) + offset(1);\n" +
+                "    int b = compute(2) + offset(2);\n" +
+                "    int c = compute(3) + offset(3);\n" +
+                "    int d = compute(4) + offset(4);\n" +
+                "    int e = compute(5) + offset(5);\n" +
+                "#endregion\n" +
+                "}\n";
+
+        final Options options = new Options();
+        options.clear();
+        options.setThreshold(5);
+        options.setOption(Option.LANGUAGE, Language.C_SHARP);
+        options.setOption(Option.IGNORE_REGIONS, true);
+        final CapturingAuditListener listener = new CapturingAuditListener();
+        final Checker checker = new Checker(listener, options);
+        final StreamLoader streamLoader = new StreamLoader(checker);
+        streamLoader.load("A.cs", new StringReader(body));
+        streamLoader.load("B.cs", new StringReader(body.replace("class X", "class Y")));
+        checker.check();
+
+        assertEquals("C# #region/#endregion must still suppress the block", 0, listener.blocks.size());
+    }
+
+    @Test
+    public void vbRegionMarkerStillWorksAfterWordBoundaryFix() throws IOException {
+        // VB's configured end marker is just "#End" (matching "#End Region", "#End If", etc.)
+        // - exercises the word-boundary fix against a real marker that's itself a prefix of
+        // more than one real directive, distinguished only by the word that follows it.
+        final String body =
+                "Class X\n" +
+                "#Region \"Stuff\"\n" +
+                "    Dim a As Integer = Compute(1) + Offset(1)\n" +
+                "    Dim b As Integer = Compute(2) + Offset(2)\n" +
+                "    Dim c As Integer = Compute(3) + Offset(3)\n" +
+                "    Dim d As Integer = Compute(4) + Offset(4)\n" +
+                "    Dim e As Integer = Compute(5) + Offset(5)\n" +
+                "#End Region\n" +
+                "End Class\n";
+
+        final Options options = new Options();
+        options.clear();
+        options.setThreshold(5);
+        options.setOption(Option.LANGUAGE, Language.VB);
+        options.setOption(Option.IGNORE_REGIONS, true);
+        final CapturingAuditListener listener = new CapturingAuditListener();
+        final Checker checker = new Checker(listener, options);
+        final StreamLoader streamLoader = new StreamLoader(checker);
+        streamLoader.load("A.vb", new StringReader(body));
+        streamLoader.load("B.vb", new StringReader(body.replace("Class X", "Class Y")));
+        checker.check();
+
+        assertEquals("VB #Region/#End Region must still suppress the block", 0, listener.blocks.size());
     }
 }
