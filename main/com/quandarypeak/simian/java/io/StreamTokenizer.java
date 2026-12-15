@@ -389,24 +389,7 @@ public final class StreamTokenizer {
         if (c == '/' && (_slashSlashCommentsP || _slashStarCommentsP)) {
             c = read();
             if (c == '*' && _slashStarCommentsP) {
-                int prevc = 0;
-                while ((c = read()) != '/' || prevc != '*') {
-                    if (c == '\r') {
-                        c = read();
-                        if (c == '\n') {
-                            c = read();
-                        }
-                    } else {
-                        if (c == '\n') {
-                            c = read();
-                        }
-                    }
-                    if (c < 0) {
-                        return endOfFile();
-                    }
-                    prevc = c;
-                }
-                return nextToken();
+                return readBlockComment();
             } else if (c == '/' && _slashSlashCommentsP) {
                 return readSingleLineComment();
             } else if ((ct['/'] & CT_COMMENT) != 0) {
@@ -448,6 +431,34 @@ public final class StreamTokenizer {
             i = addToBuf(c, i);
         }
         _peekc = c;
+        sval = String.copyValueOf(_buf, 0, i);
+        return _ttype = TT_COMMENT;
+    }
+
+    /**
+     * Reads a {@code /* ... *}{@code /} block comment whose opening {@code /*} has already been
+     * consumed, capturing its content (excluding the closing {@code *}{@code /}) into {@code sval}
+     * so callers can inspect it, the same way {@link #readSingleLineComment()} does for single-line
+     * comments.
+     */
+    private int readBlockComment() throws IOException {
+        int i = 0;
+        int prevc = 0;
+        int c;
+        while (true) {
+            c = read();
+            if (c < 0) {
+                return endOfFile();
+            }
+            if (c == '/' && prevc == '*') {
+                if (i > 0) {
+                    i--; // drop the trailing '*' of the closing "*/" already buffered
+                }
+                break;
+            }
+            i = addToBuf(c, i);
+            prevc = c;
+        }
         sval = String.copyValueOf(_buf, 0, i);
         return _ttype = TT_COMMENT;
     }
