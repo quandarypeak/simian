@@ -322,4 +322,103 @@ public class BlockMarkersTest {
 
         assertEquals("VB #Region/#End Region must still suppress the block", 0, listener.blocks.size());
     }
+
+    // -------------------------------------------------------------------------
+    // Every other comment-delimiter style in the codebase, and every other entry point into
+    // the shared tokenizer, exercising -ignoreBlocks (not the built-in #region feature) with a
+    // marker in that language's real comment style. Confirmed by inspecting every
+    // commentChar/slashSlashComments/slashStarComments/dashDashComments call in the codebase
+    // that these four styles - //, /* */, #, -- - are the complete set.
+    // -------------------------------------------------------------------------
+
+    private static int duplicateBlockCount(final Language language, final String fileA, final String fileB) throws IOException {
+        final Options options = new Options();
+        options.clear();
+        options.setThreshold(5);
+        options.setOption(Option.LANGUAGE, language);
+        options.setOption(Option.IGNORE_BLOCKS, new BlockMarkers("simian-off", "simian-on"));
+
+        final CapturingAuditListener listener = new CapturingAuditListener();
+        final Checker checker = new Checker(listener, options);
+        final StreamLoader streamLoader = new StreamLoader(checker);
+        streamLoader.load("A.ext", new StringReader(fileA));
+        streamLoader.load("B.ext", new StringReader(fileB));
+        checker.check();
+        return listener.blocks.size();
+    }
+
+    @Test
+    public void csharpBlockCommentMarkerIsRecognized() throws IOException {
+        final String body = "class X {\n" +
+                "/* simian-off */\n" +
+                "    int a = compute(1) + offset(1);\n" +
+                "    int b = compute(2) + offset(2);\n" +
+                "    int c = compute(3) + offset(3);\n" +
+                "    int d = compute(4) + offset(4);\n" +
+                "    int e = compute(5) + offset(5);\n" +
+                "/* simian-on */\n" +
+                "}\n";
+        assertEquals(0, duplicateBlockCount(Language.C_SHARP, body, body.replace("class X", "class Y")));
+    }
+
+    @Test
+    public void goBlockCommentMarkerIsRecognized() throws IOException {
+        final String body = "func X() {\n" +
+                "/* simian-off */\n" +
+                "    a := compute(1) + offset(1)\n" +
+                "    b := compute(2) + offset(2)\n" +
+                "    c := compute(3) + offset(3)\n" +
+                "    d := compute(4) + offset(4)\n" +
+                "    e := compute(5) + offset(5)\n" +
+                "/* simian-on */\n" +
+                "}\n";
+        assertEquals(0, duplicateBlockCount(Language.GO, body, body.replace("func X", "func Y")));
+    }
+
+    @Test
+    public void pythonHashCommentMarkerIsRecognized() throws IOException {
+        final String body = "def x():\n" +
+                "    # simian-off\n" +
+                "    a = compute(1) + offset(1)\n" +
+                "    b = compute(2) + offset(2)\n" +
+                "    c = compute(3) + offset(3)\n" +
+                "    d = compute(4) + offset(4)\n" +
+                "    e = compute(5) + offset(5)\n" +
+                "    # simian-on\n";
+        assertEquals(0, duplicateBlockCount(Language.PYTHON, body, body.replace("def x", "def y")));
+    }
+
+    @Test
+    public void rubyHashCommentMarkerIsRecognized() throws IOException {
+        final String body = "def x\n" +
+                "  # simian-off\n" +
+                "  a = compute(1) + offset(1)\n" +
+                "  b = compute(2) + offset(2)\n" +
+                "  c = compute(3) + offset(3)\n" +
+                "  d = compute(4) + offset(4)\n" +
+                "  e = compute(5) + offset(5)\n" +
+                "  # simian-on\n" +
+                "end\n";
+        assertEquals(0, duplicateBlockCount(Language.RUBY, body, body.replace("def x", "def y")));
+    }
+
+    @Test
+    public void sqlDashDashCommentMarkerIsRecognized() throws IOException {
+        // dashDashComments is only enabled for SQL in this codebase - the one language that
+        // actually uses this fourth comment style. The distinguishing wrapper content
+        // ("marker_a"/"marker_b") is kept outside the suppressed block, same as the
+        // class-name/func-name wrappers in the other cross-language tests above, so the
+        // marked block's content is identical between A and B and the test isn't vacuous.
+        final String body = "select context_marker from dual;\n" +
+                "-- simian-off\n" +
+                "select a1, b1, c1, d1, e1\n" +
+                "from shared_table\n" +
+                "where a1 = compute(1) and b1 = offset(1)\n" +
+                "and c1 = compute(2) and d1 = offset(2)\n" +
+                "and e1 = compute(3)\n" +
+                "-- simian-on\n";
+        assertEquals(0, duplicateBlockCount(Language.SQL,
+                body.replace("context_marker", "marker_a"),
+                body.replace("context_marker", "marker_b")));
+    }
 }
